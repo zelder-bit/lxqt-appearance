@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=LXQt Appearance (Custom)
+GenericName=Appearance Settings
+Comment=Modern unified appearance manager for LXQt, labwc, GTK, icons, cursors, and fonts
+Exec=lxqt-appearance
+Icon=preferences-desktop-theme
+Terminal=false
+Categories=Settings;DesktopSettings;Qt;LXQt;
+Keywords=theme;appearance;palette;labwc;gtk;icons;cursors;fonts;lxqt;
