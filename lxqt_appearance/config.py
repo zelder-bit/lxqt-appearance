@@ -22,6 +22,7 @@ APPEARANCE_CONF = XDG_CONFIG / "lxqt" / "lxqt-config-appearance.conf"
 GTK3_CONF = XDG_CONFIG / "gtk-3.0" / "settings.ini"
 GTK2_CONF = HOME / ".gtkrc-2.0"
 LABWC_RC = XDG_CONFIG / "labwc" / "rc.xml"
+LABWC_ENV = XDG_CONFIG / "labwc" / "environment"
 DEFAULT_ICON_INDEX = HOME / ".icons" / "default" / "index.theme"
 PRESETS_FILE = XDG_CONFIG / "lxqt-appearance" / "presets.json"
 
@@ -294,6 +295,32 @@ def _write_labwc_theme(rc_path: Path, state: AppearanceState) -> bool:
     return False
 
 
+def _write_labwc_env(env_path: Path, updates: Dict[str, str]) -> bool:
+    """Update KEY=VALUE lines in ~/.config/labwc/environment while preserving comments."""
+    lines = env_path.read_text(encoding="utf-8", errors="replace").splitlines() if env_path.is_file() else []
+    remaining = dict(updates)
+    new_lines: List[str] = []
+    for line in lines:
+        stripped = line.strip()
+        replaced = False
+        if stripped and not stripped.startswith("#") and "=" in stripped:
+            k = stripped.split("=", 1)[0].strip()
+            if k in remaining:
+                new_lines.append(f"{k}={remaining.pop(k)}")
+                replaced = True
+        if not replaced:
+            new_lines.append(line)
+    for k, v in remaining.items():
+        new_lines.append(f"{k}={v}")
+    new_text = "\n".join(new_lines).rstrip() + "\n"
+    old_text = env_path.read_text(encoding="utf-8", errors="replace") if env_path.is_file() else ""
+    if new_text != old_text:
+        env_path.parent.mkdir(parents=True, exist_ok=True)
+        env_path.write_text(new_text, encoding="utf-8")
+        return True
+    return False
+
+
 # ---------------------------------------------------------------------------
 # Load & Apply full state
 # ---------------------------------------------------------------------------
@@ -456,8 +483,43 @@ def apply_state(state: AppearanceState) -> List[str]:
                 pass
         notes.append("Synced GTK 3, GTK 2 & gsettings")
 
-    # 5. labwc rc.xml + reconfigure
-    if _write_labwc_theme(LABWC_RC, state):
+    # 5. labwc environment (live cursor theme/size) + rc.xml + reconfigure
+    env_changed = _write_labwc_env(
+        LABWC_ENV,
+        {
+            "XCURSOR_THEME": state.cursor_theme,
+            "XCURSOR_SIZE": str(state.cursor_size),
+        },
+    )
+    rc_changed = _write_labwc_theme(LABWC_RC, state)
+
+    # Update session/XWayland env so newly launched & X11 apps pick up the cursor too
+    cursor_env = dict(os.environ)
+    cursor_env["XCURSOR_THEME"] = state.cursor_theme
+    cursor_env["XCURSOR_SIZE"] = str(state.cursor_size)
+    try:
+        subprocess.run(
+            ["dbus-update-activation-environment", "XCURSOR_THEME", "XCURSOR_SIZE"],
+            env=cursor_env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=2,
+        )
+    except Exception:
+        pass
+    try:
+        subprocess.run(
+            ["xrdb", "-merge"],
+            input=f"Xcursor.theme: {state.cursor_theme}\nXcursor.size: {state.cursor_size}\n",
+            text=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=2,
+        )
+    except Exception:
+        pass
+
+    if rc_changed or env_changed:
         try:
             subprocess.run(
                 ["labwc", "--reconfigure"],
@@ -465,9 +527,9 @@ def apply_state(state: AppearanceState) -> List[str]:
                 stderr=subprocess.DEVNULL,
                 timeout=3,
             )
-            notes.append("Reconfigured labwc window decorations")
+            notes.append("Reconfigured labwc (frame & cursor)")
         except Exception:
-            notes.append("Updated labwc rc.xml (reconfigure skipped)")
+            notes.append("Updated labwc config (reconfigure skipped)")
 
     return notes
 
