@@ -14,7 +14,8 @@ fi
 chmod +x "${REPO_DIR}/lxqt-appearance"
 mkdir -p "${BIN_DIR}" "${APP_DIR}"
 ln -sf "${REPO_DIR}/lxqt-appearance" "${BIN_DIR}/lxqt-appearance"
-install -m 644 "${REPO_DIR}/lxqt-appearance.desktop" "${APP_DIR}/lxqt-appearance.desktop"
+sed "s|^Exec=.*|Exec=${BIN_DIR}/lxqt-appearance|" "${REPO_DIR}/lxqt-appearance.desktop" > "${APP_DIR}/lxqt-appearance.desktop"
+chmod 644 "${APP_DIR}/lxqt-appearance.desktop"
 
 echo "Installed:"
 echo "  ${BIN_DIR}/lxqt-appearance -> ${REPO_DIR}/lxqt-appearance"
