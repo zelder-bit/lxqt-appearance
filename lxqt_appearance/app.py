@@ -154,7 +154,9 @@ class AppearanceWindow(Gtk.ApplicationWindow):
         self._suppress_sync = False
 
         self.palettes: List[PaletteInfo] = discover_palettes()
+        self.palettes_by_low: Dict[str, PaletteInfo] = {p.name.lower(): p for p in self.palettes}
         self.lxqt_themes: List[LxqtThemeInfo] = discover_lxqt_themes(self.palettes)
+        self.lxqt_by_name: Dict[str, LxqtThemeInfo] = {t.name: t for t in self.lxqt_themes}
         self.labwc_themes: List[LabwcThemeInfo] = discover_labwc_themes()
         self.labwc_by_name: Dict[str, LabwcThemeInfo] = {t.name: t for t in self.labwc_themes}
         self.gtk3_themes: List[str] = discover_gtk_themes(3)
@@ -271,7 +273,9 @@ class AppearanceWindow(Gtk.ApplicationWindow):
         prev_wrap.set_margin_top(12)
         prev_wrap.set_margin_bottom(8)
         self.live_preview = DesktopLivePreview(
-            lambda: self.state, lambda name: self.labwc_by_name.get(name)
+            lambda: self.state,
+            lambda name: self.labwc_by_name.get(name),
+            lambda name: self.lxqt_by_name.get(name),
         )
         prev_wrap.append(self.live_preview)
         self.preview_revealer.set_child(prev_wrap)
@@ -484,7 +488,14 @@ class AppearanceWindow(Gtk.ApplicationWindow):
         # LXQt Themes grid
         lx_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         lx_box.add_css_class("group-box")
-        lx_box.append(self._group_title("LXQt Desktop Theme"))
+        lx_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        lx_t = self._group_title("LXQt Desktop Theme")
+        lx_t.set_hexpand(True)
+        lx_hdr.append(lx_t)
+        self.sync_palette_chk = Gtk.CheckButton(label="Also load matching Qt palette")
+        self.sync_palette_chk.set_active(True)
+        lx_hdr.append(self.sync_palette_chk)
+        lx_box.append(lx_hdr)
 
         flow = Gtk.FlowBox()
         flow.set_selection_mode(Gtk.SelectionMode.NONE)
@@ -1076,6 +1087,10 @@ class AppearanceWindow(Gtk.ApplicationWindow):
 
     def _set_lxqt_theme(self, name: str) -> None:
         self.state.lxqt_theme = name
+        if self.sync_palette_chk.get_active():
+            pal = self.palettes_by_low.get(name.lower())
+            if pal is not None:
+                self.state.palette = dict(pal.colors)
         self._sync_controls_from_state()
         self._mark_changed()
 

@@ -18,7 +18,7 @@ gi.require_version("PangoCairo", "1.0")
 from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango, PangoCairo  # noqa: E402
 
 from .config import AppearanceState, qt_font_to_display  # noqa: E402
-from .discovery import LabwcThemeInfo  # noqa: E402
+from .discovery import LabwcThemeInfo, LxqtThemeInfo  # noqa: E402
 
 
 def hex_to_rgb(color: str) -> Tuple[float, float, float]:
@@ -310,13 +310,14 @@ def make_labwc_mini_preview(info: LabwcThemeInfo, width: int = 180, height: int 
 
 
 class DesktopLivePreview(Gtk.DrawingArea):
-    """Interactive live preview combining labwc frame + Qt palette + UI font + corner radius + shadow."""
+    """Interactive live preview combining labwc frame + Qt palette + LXQt panel + UI font."""
 
-    def __init__(self, state_getter, labwc_lookup):
+    def __init__(self, state_getter, labwc_lookup, lxqt_lookup=None):
         super().__init__()
         self._state_getter = state_getter
         self._labwc_lookup = labwc_lookup
-        self.set_content_height(185)
+        self._lxqt_lookup = lxqt_lookup
+        self.set_content_height(210)
         self.set_hexpand(True)
         self.set_draw_func(self._on_draw)
 
@@ -324,8 +325,9 @@ class DesktopLivePreview(Gtk.DrawingArea):
         st: AppearanceState = self._state_getter()
         pal = st.palette
         lab: Optional[LabwcThemeInfo] = self._labwc_lookup(st.labwc_theme)
+        lxqt_info: Optional[LxqtThemeInfo] = self._lxqt_lookup(st.lxqt_theme) if self._lxqt_lookup else None
 
-        # Subtle checkerboard / desktop backdrop
+        # Subtle desktop backdrop
         pat = cairo.LinearGradient(0, 0, w, h)
         pat.add_color_stop_rgb(0.0, 0.16, 0.19, 0.24)
         pat.add_color_stop_rgb(1.0, 0.11, 0.13, 0.17)
@@ -333,8 +335,9 @@ class DesktopLivePreview(Gtk.DrawingArea):
         cr.set_source(pat)
         cr.fill()
 
-        wx, wy = 24, 16
-        ww, wh = max(240, w - 48), h - 32
+        panel_h = 26
+        wx, wy = 24, 14
+        ww, wh = max(240, w - 48), h - panel_h - 26
         rad = min(st.labwc_corner_radius, 16)
 
         # Drop shadow
@@ -466,3 +469,47 @@ class DesktopLivePreview(Gtk.DrawingArea):
         cr.set_source_rgb(*act_bd)
         cr.set_line_width(1.6)
         cr.stroke()
+
+        # Bottom mini LXQt panel bar
+        py = h - panel_h
+        p_bg = hex_to_rgb(lxqt_info.panel_bg) if lxqt_info else win_bg
+        p_fg = hex_to_rgb(lxqt_info.panel_fg) if lxqt_info else win_fg
+        p_ac = hex_to_rgb(lxqt_info.panel_accent) if lxqt_info else hl_bg
+
+        cr.save()
+        rounded_rect(cr, 0, 0, w, h, 10)
+        cr.clip()
+        cr.set_source_rgb(*p_bg)
+        cr.rectangle(0, py, w, panel_h)
+        cr.fill()
+        cr.set_source_rgba(*p_fg, 0.18)
+        cr.rectangle(0, py, w, 1)
+        cr.fill()
+
+        p_desc = Pango.FontDescription.from_string(f"{fam} {min(fsz, 10)}")
+        layout.set_font_description(p_desc)
+
+        # Menu pill
+        rounded_rect(cr, 8, py + 4, 54, panel_h - 8, 4)
+        cr.set_source_rgba(*p_fg, 0.14)
+        cr.fill()
+        layout.set_text("Menu", -1)
+        cr.set_source_rgb(*p_fg)
+        cr.move_to(17, py + 5)
+        PangoCairo.show_layout(cr, layout)
+
+        # Active taskbar item
+        rounded_rect(cr, 70, py + 4, 128, panel_h - 8, 4)
+        cr.set_source_rgb(*p_ac)
+        cr.fill()
+        layout.set_text(f"{st.lxqt_theme}", -1)
+        cr.set_source_rgb(*hl_fg)
+        cr.move_to(78, py + 5)
+        PangoCairo.show_layout(cr, layout)
+
+        # Clock on right
+        layout.set_text("18:20", -1)
+        cr.set_source_rgb(*p_fg)
+        cr.move_to(w - 48, py + 5)
+        PangoCairo.show_layout(cr, layout)
+        cr.restore()

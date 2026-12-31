@@ -51,6 +51,9 @@ class LxqtThemeInfo:
     path: Path
     is_user: bool = False
     preview_colors: List[str] = field(default_factory=list)
+    panel_bg: str = "#2b2b2b"
+    panel_fg: str = "#eeeeee"
+    panel_accent: str = "#3584e4"
 
 
 @dataclass
@@ -135,6 +138,47 @@ def discover_palettes() -> List[PaletteInfo]:
     return sorted(seen.values(), key=lambda x: (not x.is_user, x.name.lower()))
 
 
+def _extract_qss_color(block: str, prop_pat: str) -> Optional[str]:
+    m = re.search(rf"(?:{prop_pat})\s*:\s*([^;}}]+)", block, re.IGNORECASE)
+    if not m:
+        return None
+    val = m.group(1)
+    hm = re.search(r"#[0-9a-fA-F]{6}\b", val)
+    if hm:
+        return hm.group(0).lower()
+    rm = re.search(r"rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)", val)
+    if rm:
+        r, g, b = (max(0, min(255, int(rm.group(i)))) for i in (1, 2, 3))
+        return f"#{r:02x}{g:02x}{b:02x}"
+    return None
+
+
+def _parse_lxqt_panel_colors(qss_path: Path, pal_colors: Optional[Dict[str, str]]) -> tuple[str, str, str]:
+    bg = pal_colors["window_color"] if pal_colors else "#2b2b2b"
+    fg = pal_colors["window_text_color"] if pal_colors else "#eeeeee"
+    accent = pal_colors["highlight_color"] if pal_colors else "#3584e4"
+    if not qss_path.is_file():
+        return bg, fg, accent
+    txt = qss_path.read_text(encoding="utf-8", errors="replace")
+    txt = re.sub(r"/\*.*?\*/", "", txt, flags=re.DOTALL)
+    m_bg = re.search(r"#BackgroundWidget\s*\{([^}]*)\}", txt)
+    if m_bg:
+        c = _extract_qss_color(m_bg.group(1), r"background-color|background")
+        if c:
+            bg = c
+    m_fg = re.search(r"Plugin\s*>\s*QWidget[^{]*\{([^}]*)\}", txt)
+    if m_fg:
+        c = _extract_qss_color(m_fg.group(1), r"(?<!-)color")
+        if c:
+            fg = c
+    m_ac = re.search(r"#TaskBar\s+QToolButton:on[^{]*\{([^}]*)\}", txt)
+    if m_ac:
+        c = _extract_qss_color(m_ac.group(1), r"background-color|background")
+        if c:
+            accent = c
+    return bg, fg, accent
+
+
 def discover_lxqt_themes(palettes: Optional[List[PaletteInfo]] = None) -> List[LxqtThemeInfo]:
     pal_map = {p.name.lower(): p.colors for p in (palettes or [])}
     seen: Dict[str, LxqtThemeInfo] = {}
@@ -147,18 +191,19 @@ def discover_lxqt_themes(palettes: Optional[List[PaletteInfo]] = None) -> List[L
                 continue
             if p.name in seen:
                 continue
+            pal_c = pal_map.get(p.name.lower())
+            qss = p / "lxqt-panel.qss"
+            panel_bg, panel_fg, panel_accent = _parse_lxqt_panel_colors(qss, pal_c)
             # Extract preview colors from matching palette or qss
             colors: List[str] = []
-            if p.name.lower() in pal_map:
-                pc = pal_map[p.name.lower()]
+            if pal_c:
                 colors = [
-                    pc["window_color"],
-                    pc["base_color"],
-                    pc["highlight_color"],
-                    pc["window_text_color"],
+                    pal_c["window_color"],
+                    pal_c["base_color"],
+                    pal_c["highlight_color"],
+                    pal_c["window_text_color"],
                 ]
             else:
-                qss = p / "lxqt-panel.qss"
                 if qss.is_file():
                     txt = qss.read_text(encoding="utf-8", errors="replace")
                     found = []
@@ -169,7 +214,15 @@ def discover_lxqt_themes(palettes: Optional[List[PaletteInfo]] = None) -> List[L
                         if len(found) >= 4:
                             break
                     colors = found
-            seen[p.name] = LxqtThemeInfo(name=p.name, path=p, is_user=is_user, preview_colors=colors)
+            seen[p.name] = LxqtThemeInfo(
+                name=p.name,
+                path=p,
+                is_user=is_user,
+                preview_colors=colors,
+                panel_bg=panel_bg,
+                panel_fg=panel_fg,
+                panel_accent=panel_accent,
+            )
     return sorted(seen.values(), key=lambda x: (not x.is_user, x.name.lower()))
 
 
