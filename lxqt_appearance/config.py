@@ -23,6 +23,8 @@ GTK3_CONF = XDG_CONFIG / "gtk-3.0" / "settings.ini"
 GTK2_CONF = HOME / ".gtkrc-2.0"
 LABWC_RC = XDG_CONFIG / "labwc" / "rc.xml"
 LABWC_ENV = XDG_CONFIG / "labwc" / "environment"
+LIGHTDM_GREETER_CONF = Path("/etc/lightdm/lightdm-gtk-greeter.conf")
+SYSTEM_BG_DIR = Path("/usr/share/backgrounds")
 DEFAULT_ICON_INDEX = HOME / ".icons" / "default" / "index.theme"
 PRESETS_FILE = XDG_CONFIG / "lxqt-appearance" / "presets.json"
 
@@ -97,6 +99,9 @@ class AppearanceState:
     # Cursor
     cursor_theme: str = "Adwaita"
     cursor_size: int = 24
+
+    # Login screen (LightDM GTK Greeter)
+    login_background: str = ""
 
     def clone(self) -> "AppearanceState":
         return copy.deepcopy(self)
@@ -321,6 +326,80 @@ def _write_labwc_env(env_path: Path, updates: Dict[str, str]) -> bool:
     return False
 
 
+def _read_lightdm_background() -> str:
+    if not LIGHTDM_GREETER_CONF.is_file():
+        return ""
+    secs = _read_ini_sections(LIGHTDM_GREETER_CONF)
+    return secs.get("greeter", {}).get("background", "").strip()
+
+
+def _apply_lightdm_background(bg_value: str) -> tuple[bool, str, str]:
+    """Update LightDM GTK Greeter background via pkexec.
+
+    Returns (ok, effective_bg_value, message).
+    """
+    bg_value = bg_value.strip()
+    if not bg_value:
+        return True, "", ""
+
+    target_bg = bg_value
+    copy_src = ""
+    if not bg_value.startswith("#"):
+        src_path = Path(bg_value)
+        if not src_path.is_file():
+            return False, bg_value, f"Login image not found: {bg_value}"
+        # LightDM runs as user 'lightdm' and cannot read inside 0700 home directories.
+        world_dirs = ("/usr/share/backgrounds/", "/usr/share/lxqt/wallpapers/")
+        if not any(str(src_path).startswith(d) for d in world_dirs):
+            ext = src_path.suffix.lower() or ".png"
+            target_bg = str(SYSTEM_BG_DIR / f"lxqt-appearance-greeter{ext}")
+            copy_src = str(src_path)
+
+    helper = (
+        "import os, pathlib, shutil, sys\n"
+        "conf_p, bg_val, copy_src = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]\n"
+        "if copy_src:\n"
+        "    dst = pathlib.Path(bg_val)\n"
+        "    dst.parent.mkdir(parents=True, exist_ok=True)\n"
+        "    shutil.copy2(copy_src, dst)\n"
+        "    os.chmod(dst, 0o644)\n"
+        "lines = conf_p.read_text(encoding='utf-8', errors='replace').splitlines() if conf_p.is_file() else ['[greeter]']\n"
+        "out, in_g, saw_bg, saw_ubg = [], False, False, False\n"
+        "for line in lines:\n"
+        "    s = line.strip()\n"
+        "    if s.startswith('[') and s.endswith(']'):\n"
+        "        if in_g:\n"
+        "            if not saw_bg: out.append(f'background={bg_val}'); saw_bg = True\n"
+        "            if not saw_ubg: out.append('user-background=false'); saw_ubg = True\n"
+        "        in_g = (s.lower() == '[greeter]')\n"
+        "        out.append(line)\n"
+        "    elif in_g and s.startswith('background='):\n"
+        "        out.append(f'background={bg_val}'); saw_bg = True\n"
+        "    elif in_g and s.startswith('user-background='):\n"
+        "        out.append('user-background=false'); saw_ubg = True\n"
+        "    else:\n"
+        "        out.append(line)\n"
+        "if not any(l.strip().lower() == '[greeter]' for l in out):\n"
+        "    out.append('[greeter]')\n"
+        "if not saw_bg: out.append(f'background={bg_val}')\n"
+        "if not saw_ubg: out.append('user-background=false')\n"
+        "conf_p.write_text('\\n'.join(out).rstrip() + '\\n', encoding='utf-8')\n"
+    )
+    try:
+        res = subprocess.run(
+            ["pkexec", "python3", "-c", helper, str(LIGHTDM_GREETER_CONF), target_bg, copy_src],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        if res.returncode == 0:
+            return True, target_bg, "Updated LightDM login image"
+        err = (res.stderr or "").strip().splitlines()[-1] if res.stderr else "authentication cancelled"
+        return False, bg_value, f"Login image skipped ({err})"
+    except Exception as exc:
+        return False, bg_value, f"Login image failed ({exc})"
+
+
 # ---------------------------------------------------------------------------
 # Load & Apply full state
 # ---------------------------------------------------------------------------
@@ -380,6 +459,9 @@ def load_state() -> AppearanceState:
 
     # 6. labwc rc.xml
     _read_labwc_theme(LABWC_RC, state)
+
+    # 7. LightDM login background
+    state.login_background = _read_lightdm_background()
 
     return state
 
@@ -530,6 +612,15 @@ def apply_state(state: AppearanceState) -> List[str]:
             notes.append("Reconfigured labwc (frame & cursor)")
         except Exception:
             notes.append("Updated labwc config (reconfigure skipped)")
+
+    # 6. LightDM login background (only prompt via pkexec when actually changed)
+    current_bg = _read_lightdm_background()
+    if state.login_background and state.login_background != current_bg:
+        ok, effective_bg, msg = _apply_lightdm_background(state.login_background)
+        if ok:
+            state.login_background = effective_bg
+        if msg:
+            notes.append(msg)
 
     return notes
 

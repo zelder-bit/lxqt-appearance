@@ -207,6 +207,127 @@ def load_icon_texture(path: Path, size: int = 28) -> Optional[Gdk.Texture]:
         return None
 
 
+def load_wallpaper_thumbnail(path: Path, width: int = 180, height: int = 104) -> Optional[Gdk.Texture]:
+    """Load an image scaled and center-cropped to a crisp 16:9 thumbnail."""
+    try:
+        pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(path), width * 2, height * 2, True)
+        pw, ph = pb.get_width(), pb.get_height()
+        if pw <= 0 or ph <= 0:
+            return None
+        scale = max(width / float(pw), height / float(ph))
+        sw = max(width, int(round(pw * scale)))
+        sh = max(height, int(round(ph * scale)))
+        scaled = pb.scale_simple(sw, sh, GdkPixbuf.InterpType.BILINEAR)
+        x0 = max(0, (sw - width) // 2)
+        y0 = max(0, (sh - height) // 2)
+        cropped = scaled.new_subpixbuf(x0, y0, min(width, sw - x0), min(height, sh - y0))
+        return Gdk.Texture.new_for_pixbuf(cropped)
+    except Exception:
+        return None
+
+
+class LoginScreenPreview(Gtk.DrawingArea):
+    """Live LightDM login screen mockup with the chosen background image or solid color."""
+
+    def __init__(self, bg_getter):
+        super().__init__()
+        self._bg_getter = bg_getter
+        self._cached_path: Optional[str] = None
+        self._cached_pb: Optional[GdkPixbuf.Pixbuf] = None
+        self.set_content_height(220)
+        self.set_hexpand(True)
+        self.set_draw_func(self._on_draw)
+
+    def _get_pixbuf(self, bg: str) -> Optional[GdkPixbuf.Pixbuf]:
+        if bg == self._cached_path:
+            return self._cached_pb
+        self._cached_path = bg
+        self._cached_pb = None
+        if bg and not bg.startswith("#") and Path(bg).is_file():
+            try:
+                self._cached_pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(bg, 960, 540, True)
+            except Exception:
+                self._cached_pb = None
+        return self._cached_pb
+
+    def _on_draw(self, _area, cr: cairo.Context, w: int, h: int) -> None:
+        bg = (self._bg_getter() or "").strip()
+        cr.save()
+        rounded_rect(cr, 0, 0, w, h, 10)
+        cr.clip()
+
+        pb = self._get_pixbuf(bg)
+        if pb is not None:
+            pw, ph = pb.get_width(), pb.get_height()
+            scale = max(w / float(pw), h / float(ph))
+            dw, dh = pw * scale, ph * scale
+            ox, oy = (w - dw) / 2.0, (h - dh) / 2.0
+            cr.save()
+            cr.translate(ox, oy)
+            cr.scale(scale, scale)
+            Gdk.cairo_set_source_pixbuf(cr, pb, 0, 0)
+            cr.paint()
+            cr.restore()
+        elif bg.startswith("#"):
+            cr.set_source_rgb(*hex_to_rgb(bg))
+            cr.rectangle(0, 0, w, h)
+            cr.fill()
+        else:
+            cr.set_source_rgb(0.14, 0.16, 0.20)
+            cr.rectangle(0, 0, w, h)
+            cr.fill()
+
+        # Subtle top greeter bar
+        cr.set_source_rgba(0, 0, 0, 0.45)
+        cr.rectangle(0, 0, w, 24)
+        cr.fill()
+        cr.set_source_rgba(1, 1, 1, 0.9)
+        cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+        cr.set_font_size(10.5)
+        cr.move_to(w / 2.0 - 18, 16)
+        cr.show_text("21:00")
+
+        # Centered LightDM login card mockup
+        cw, ch = 220, 114
+        cx, cy = (w - cw) / 2.0, (h - ch) / 2.0 + 8
+        rounded_rect(cr, cx, cy, cw, ch, 8)
+        cr.set_source_rgba(0.12, 0.13, 0.16, 0.84)
+        cr.fill_preserve()
+        cr.set_source_rgba(1, 1, 1, 0.25)
+        cr.set_line_width(1.0)
+        cr.stroke()
+
+        cr.set_source_rgba(1, 1, 1, 0.95)
+        cr.set_font_size(11.5)
+        cr.move_to(cx + 16, cy + 26)
+        cr.show_text("citrus")
+
+        # Password field
+        rounded_rect(cr, cx + 16, cy + 38, cw - 32, 24, 4)
+        cr.set_source_rgba(1, 1, 1, 0.15)
+        cr.fill_preserve()
+        cr.set_source_rgba(1, 1, 1, 0.35)
+        cr.stroke()
+        cr.set_source_rgba(1, 1, 1, 0.75)
+        cr.move_to(cx + 24, cy + 54)
+        cr.show_text("••••••••")
+
+        # Log In button
+        rounded_rect(cr, cx + cw - 82, cy + 74, 66, 24, 4)
+        cr.set_source_rgba(0.21, 0.52, 0.89, 0.95)
+        cr.fill()
+        cr.set_source_rgba(1, 1, 1, 0.98)
+        cr.set_font_size(10.5)
+        cr.move_to(cx + cw - 67, cy + 90)
+        cr.show_text("Log In")
+
+        cr.restore()
+        rounded_rect(cr, 0.5, 0.5, w - 1, h - 1, 10)
+        cr.set_source_rgba(0, 0, 0, 0.28)
+        cr.set_line_width(1.0)
+        cr.stroke()
+
+
 # ---------------------------------------------------------------------------
 # Cairo DrawingArea widgets
 # ---------------------------------------------------------------------------

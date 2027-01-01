@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from typing import Dict, List, Optional
 
 import gi
@@ -39,6 +40,7 @@ from .discovery import (  # noqa: E402
     discover_gtk_themes,
     discover_icon_themes,
     discover_labwc_themes,
+    discover_login_wallpapers,
     discover_lxqt_themes,
     discover_palettes,
     discover_qt_styles,
@@ -46,9 +48,11 @@ from .discovery import (  # noqa: E402
 )
 from .previews import (  # noqa: E402
     DesktopLivePreview,
+    LoginScreenPreview,
     SAMPLE_CURSORS,
     find_sample_icons,
     load_icon_texture,
+    load_wallpaper_thumbnail,
     load_xcursor_texture,
     make_labwc_mini_preview,
     make_palette_strip,
@@ -163,6 +167,7 @@ class AppearanceWindow(Gtk.ApplicationWindow):
         self.gtk2_themes: List[str] = discover_gtk_themes(2)
         self.icon_themes: List[IconThemeInfo] = discover_icon_themes()
         self.cursor_themes: List[CursorThemeInfo] = discover_cursor_themes()
+        self.login_wallpapers: List[Path] = discover_login_wallpapers()
         self.qt_styles: List[str] = discover_qt_styles()
         self.theme_packs: List[ThemePack] = discover_theme_packs(
             self.lxqt_themes,
@@ -179,11 +184,13 @@ class AppearanceWindow(Gtk.ApplicationWindow):
         self._labwc_cards: Dict[str, Gtk.Widget] = {}
         self._icon_cards: Dict[str, Gtk.Widget] = {}
         self._cursor_cards: Dict[str, Gtk.Widget] = {}
+        self._login_cards: Dict[str, Gtk.Widget] = {}
         self._palette_buttons: Dict[str, Gtk.ColorDialogButton] = {}
         self._palette_hex_labels: Dict[str, Gtk.Label] = {}
         self._user_presets_box: Optional[Gtk.Box] = None
         self._icons_loaded = False
         self._cursors_loaded = False
+        self._login_thumbs_loaded = False
 
         # CSS
         provider = Gtk.CssProvider()
@@ -241,6 +248,7 @@ class AppearanceWindow(Gtk.ApplicationWindow):
             ("icons", "folder-symbolic", "Icons"),
             ("cursors", "input-mouse-symbolic", "Cursors"),
             ("fonts", "preferences-desktop-font-symbolic", "Fonts"),
+            ("login", "system-lock-screen-symbolic", "Login Screen"),
         ]
         self._nav_keys: List[str] = []
         for key, icon_name, label in nav_items:
@@ -296,6 +304,7 @@ class AppearanceWindow(Gtk.ApplicationWindow):
         self.stack.add_named(self._build_icons_page(), "icons")
         self.stack.add_named(self._build_cursors_page(), "cursors")
         self.stack.add_named(self._build_fonts_page(), "fonts")
+        self.stack.add_named(self._build_login_page(), "login")
 
         # Bottom action bar
         action_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
@@ -920,6 +929,104 @@ class AppearanceWindow(Gtk.ApplicationWindow):
         page.append(lw_box)
         return self._wrap_scroll(page)
 
+    # ------------------------------------------------------------------
+    # Page 8: Login Screen (LightDM GTK Greeter)
+    # ------------------------------------------------------------------
+
+    def _build_login_page(self) -> Gtk.Widget:
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        page.append(
+            self._page_header(
+                "Login Screen (LightDM)",
+                "Choose a background image or solid color for the LightDM login screen. "
+                "Images from your home folder are automatically copied to /usr/share/backgrounds/ on Apply.",
+            )
+        )
+
+        # Live login screen mockup
+        self.login_preview = LoginScreenPreview(lambda: self.state.login_background)
+        page.append(self.login_preview)
+
+        # Current selection & picker bar
+        bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        bar.add_css_class("group-box")
+
+        self.login_path_lbl = Gtk.Label(xalign=0)
+        self.login_path_lbl.add_css_class("mono-val")
+        self.login_path_lbl.set_hexpand(True)
+        self.login_path_lbl.set_ellipsize(Pango.EllipsizeMode.START)
+        bar.append(self.login_path_lbl)
+
+        browse_btn = Gtk.Button(label="Browse Image...")
+        browse_btn.connect("clicked", self._on_browse_login_image)
+        bar.append(browse_btn)
+
+        cd = Gtk.ColorDialog()
+        cd.set_with_alpha(False)
+        self.login_color_btn = Gtk.ColorDialogButton.new(cd)
+        self.login_color_btn.set_tooltip_text("Use a solid background color")
+        self.login_color_btn.connect("notify::rgba", self._on_login_color_chosen)
+        bar.append(self.login_color_btn)
+        page.append(bar)
+
+        # Searchable wallpaper gallery
+        self.login_search = Gtk.SearchEntry()
+        self.login_search.set_placeholder_text(f"Filter {len(self.login_wallpapers)} wallpapers...")
+        self.login_search.connect("search-changed", self._on_login_filter)
+        page.append(self.login_search)
+
+        self.login_flow = Gtk.FlowBox()
+        self.login_flow.set_selection_mode(Gtk.SelectionMode.NONE)
+        self.login_flow.set_column_spacing(10)
+        self.login_flow.set_row_spacing(10)
+        self.login_flow.set_min_children_per_line(2)
+        self.login_flow.set_max_children_per_line(4)
+        self.login_flow.set_homogeneous(True)
+
+        self._login_thumb_holders: List[tuple[Path, Gtk.Box]] = []
+        for wp in self.login_wallpapers:
+            btn = Gtk.Button()
+            btn.add_css_class("card")
+            inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            holder = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            holder.set_size_request(160, 92)
+            holder.set_halign(Gtk.Align.CENTER)
+            inner.append(holder)
+
+            lbl = Gtk.Label(label=wp.name, xalign=0)
+            lbl.set_ellipsize(Pango.EllipsizeMode.END)
+            inner.append(lbl)
+            btn.set_child(inner)
+            btn.connect("clicked", lambda _b, p=str(wp): self._set_login_background(p))
+            self._login_cards[str(wp)] = btn
+            self._login_thumb_holders.append((wp, holder))
+            self.login_flow.append(btn)
+
+        page.append(self.login_flow)
+        return self._wrap_scroll(page)
+
+    def _populate_login_thumbs_lazy(self) -> None:
+        if self._login_thumbs_loaded:
+            return
+        self._login_thumbs_loaded = True
+        items = list(self._login_thumb_holders)
+        idx = [0]
+
+        def step() -> bool:
+            end = min(idx[0] + 4, len(items))
+            for i in range(idx[0], end):
+                wp, holder = items[i]
+                tex = load_wallpaper_thumbnail(wp, width=160, height=92)
+                if tex is not None:
+                    pic = Gtk.Picture.new_for_paintable(tex)
+                    pic.set_size_request(160, 92)
+                    pic.set_can_shrink(True)
+                    holder.append(pic)
+            idx[0] = end
+            return idx[0] < len(items)
+
+        GLib.idle_add(step)
+
     def _group_title(self, text: str) -> Gtk.Label:
         l = Gtk.Label(label=text, xalign=0)
         l.add_css_class("group-heading")
@@ -941,6 +1048,8 @@ class AppearanceWindow(Gtk.ApplicationWindow):
                 self._set_selected_css(w, name == self.state.icon_theme)
             for name, w in self._cursor_cards.items():
                 self._set_selected_css(w, name == self.state.cursor_theme)
+            for path_s, w in self._login_cards.items():
+                self._set_selected_css(w, path_s == self.state.login_background)
             for name, w in self._pack_cards.items():
                 self._set_selected_css(
                     w, name == self.state.lxqt_theme and name == self.state.labwc_theme
@@ -990,6 +1099,12 @@ class AppearanceWindow(Gtk.ApplicationWindow):
                     f"{lf.name} {'Bold' if lf.weight == 'bold' else ''} {'Italic' if lf.slant == 'italic' else ''} {lf.size}"
                 )
                 fb.set_font_desc(ld)
+
+            # Login screen
+            self.login_path_lbl.set_text(self.state.login_background or "(not set)")
+            if self.state.login_background.startswith("#"):
+                self.login_color_btn.set_rgba(_rgba_from_hex(self.state.login_background))
+            self.login_preview.queue_draw()
 
             self.live_preview.queue_draw()
         finally:
@@ -1041,6 +1156,12 @@ class AppearanceWindow(Gtk.ApplicationWindow):
             return
         key = self._nav_keys[row.get_index()]
         self.stack.set_visible_child_name(key)
+        # Login Screen has its own dedicated preview; keep desktop preview synced to toggle elsewhere
+        if key == "login":
+            self.preview_revealer.set_reveal_child(False)
+            self._populate_login_thumbs_lazy()
+        else:
+            self.preview_revealer.set_reveal_child(self.preview_toggle.get_active())
         if key == "icons":
             self._populate_icon_previews_lazy()
         elif key == "cursors":
@@ -1258,6 +1379,48 @@ class AppearanceWindow(Gtk.ApplicationWindow):
         setattr(self.state, attr, LabwcFont(fam, sz, sl, wt))
         self._mark_changed()
 
+    def _set_login_background(self, value: str) -> None:
+        self.state.login_background = value
+        self._sync_controls_from_state()
+        self._mark_changed()
+
+    def _on_browse_login_image(self, _btn) -> None:
+        dlg = Gtk.FileDialog()
+        dlg.set_title("Choose Login Screen Image")
+        img_filter = Gtk.FileFilter()
+        img_filter.set_name("Images")
+        img_filter.add_mime_type("image/*")
+        filters = Gio.ListStore.new(Gtk.FileFilter)
+        filters.append(img_filter)
+        dlg.set_filters(filters)
+        dlg.set_default_filter(img_filter)
+        start_dir = Path.home() / "Pictures" / "backgrounds" / "curated"
+        if not start_dir.is_dir():
+            start_dir = Path.home() / "Pictures"
+        if start_dir.is_dir():
+            dlg.set_initial_folder(Gio.File.new_for_path(str(start_dir)))
+
+        def on_done(dialog: Gtk.FileDialog, res) -> None:
+            try:
+                f = dialog.open_finish(res)
+                if f is not None and f.get_path():
+                    self._set_login_background(f.get_path())
+            except Exception:
+                pass
+
+        dlg.open(self, None, on_done)
+
+    def _on_login_color_chosen(self, btn: Gtk.ColorDialogButton, _pspec) -> None:
+        if self._suppress_sync:
+            return
+        self._set_login_background(_hex_from_rgba(btn.get_rgba()))
+
+    def _on_login_filter(self, entry: Gtk.SearchEntry) -> None:
+        q = entry.get_text().strip().lower()
+        for wp in self.login_wallpapers:
+            w = self._login_cards[str(wp)]
+            w.get_parent().set_visible(not q or q in wp.name.lower())
+
     def _on_revert(self, _btn) -> None:
         self.state = self.saved_state.clone()
         self._sync_controls_from_state()
@@ -1266,6 +1429,7 @@ class AppearanceWindow(Gtk.ApplicationWindow):
     def _on_apply(self, _btn) -> None:
         notes = apply_state(self.state)
         self.saved_state = self.state.clone()
+        self._sync_controls_from_state()
         self._update_status_bar("Applied: " + " • ".join(notes))
 
 

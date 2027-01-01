@@ -11,6 +11,7 @@ A modern GTK 4 appearance manager for **LXQt + labwc** that unifies theme manage
 - **GTK Sync**: Keeps `~/.config/gtk-3.0/settings.ini`, `~/.gtkrc-2.0`, and `gsettings` aligned with your LXQt theme, icons, cursor, and font.
 - **Icons & Cursors**: Searchable icon themes with real rendered icon strips, and searchable cursor themes with pure-Python Xcursor binary previews + cursor size slider synced across LXQt, GTK, and `~/.icons/default/index.theme`.
 - **Fonts**: System UI font (Qt + GTK) with live specimen plus labwc titlebar, menu, and OSD font pickers.
+- **Login Screen (LightDM)**: Live LightDM greeter mockup, searchable wallpaper gallery, image file browser, and solid color picker; copies home-folder images into `/usr/share/backgrounds/` (`0644`) and updates `/etc/lightdm/lightdm-gtk-greeter.conf` via `pkexec`.
 
 ## Requirements
 

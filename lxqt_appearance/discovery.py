@@ -423,3 +423,36 @@ def discover_theme_packs(
                 )
             )
     return packs
+
+
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".svg", ".bmp"}
+
+
+def discover_login_wallpapers() -> List[Path]:
+    """Find candidate login screen background images across system and user wallpaper dirs."""
+    search_dirs = [
+        Path("/usr/share/backgrounds"),
+        Path("/usr/share/lxqt/wallpapers"),
+        HOME / "Pictures" / "backgrounds" / "curated",
+        HOME / "Pictures" / "backgrounds",
+    ]
+    seen: set[str] = set()
+    found: List[Path] = []
+    for d in search_dirs:
+        if not d.is_dir():
+            continue
+        for p in sorted(d.iterdir(), key=lambda x: x.name.lower()):
+            if p.is_file() and p.suffix.lower() in IMAGE_EXTS:
+                rp = str(p.resolve())
+                if rp not in seen:
+                    seen.add(rp)
+                    found.append(p)
+            elif p.is_dir() and d == Path("/usr/share/backgrounds"):
+                for sub in sorted(p.iterdir(), key=lambda x: x.name.lower()):
+                    if sub.is_file() and sub.suffix.lower() in IMAGE_EXTS:
+                        rp = str(sub.resolve())
+                        if rp not in seen:
+                            seen.add(rp)
+                            found.append(sub)
+    return found
+
